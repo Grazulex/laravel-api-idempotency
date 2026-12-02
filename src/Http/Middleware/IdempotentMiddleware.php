@@ -233,9 +233,24 @@ class IdempotentMiddleware
     ): SymfonyResponse {
         // If still processing, handle conflict
         if ($record->isProcessing()) {
-            return $this->handleConflict($key, $scope, $request);
+            return $this->handleConflict($key, $scope, $request, $fingerprint);
         }
 
+        return $this->replay($record, $request, $key, $scope, $fingerprint);
+    }
+
+    /**
+     * Replay a completed record, after checking the request matches it.
+     *
+     * @throws PayloadMismatchException
+     */
+    protected function replay(
+        IdempotencyRecord $record,
+        Request $request,
+        string $key,
+        ?string $scope,
+        ?string $fingerprint,
+    ): SymfonyResponse {
         // Verify fingerprint if enabled
         if ($fingerprint !== null && $record->fingerprint !== null) {
             if (! PayloadFingerprint::compare($fingerprint, $record->fingerprint)) {
@@ -271,7 +286,7 @@ class IdempotentMiddleware
         return $response;
     }
 
-    protected function handleConflict(string $key, ?string $scope, Request $request): SymfonyResponse
+    protected function handleConflict(string $key, ?string $scope, Request $request, ?string $fingerprint = null): SymfonyResponse
     {
         $strategy = $this->manager->getConfig('conflict.strategy', 'wait');
 
@@ -302,10 +317,8 @@ class IdempotentMiddleware
             }
 
             if ($record->isCompleted()) {
-                // Record completed, return cached response
-                $response = $record->toResponse();
-
-                return $this->addResponseHeaders($response, $key, true, $record->createdAt);
+                // Record completed: replay it if the request matches it
+                return $this->replay($record, $request, $key, $scope, $fingerprint);
             }
         }
 
