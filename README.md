@@ -116,6 +116,12 @@ X-Original-Request-Time: 2025-01-15T10:30:00+00:00
 ->middleware('idempotent:required,ttl=3600')
 ```
 
+### Key scoping
+
+Keys are scoped to the authenticated user by default (`scope.resolver = 'user'`), so two users sending the same `Idempotency-Key` never share a stored response. The `idempotent` middleware always runs after the authentication, route binding and authorization middleware of the same route, whatever order the route lists them in.
+
+Requests without an authenticated user (guest routes, or the middleware registered as global middleware, which runs before authentication) all share one unscoped namespace: a stored response is replayed to anyone who sends the same key and payload. On such routes, use a scope that tells clients apart (a custom resolver) or keys that cannot be guessed (`IdempotencyKey::generate()`, UUIDs).
+
 ---
 
 ## PHP Attributes
