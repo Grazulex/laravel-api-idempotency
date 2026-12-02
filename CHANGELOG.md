@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.5.0](https://github.com/Grazulex/laravel-api-idempotency/releases/tag/v1.5.0) (2026-12-02)
+
+### Security
+
+- Storage keys keep the scope and the idempotency key apart (`scope:key`, separator escaped), so records of different users can no longer collide in the `cache` driver. See [GHSA-5g97-899p-3rq2](https://github.com/Grazulex/laravel-api-idempotency/security/advisories/GHSA-5g97-899p-3rq2).
+- The `idempotent` middleware always runs after authentication, route binding, authorization and rate limiting of the same route, whatever the declared order.
+- `wait` strategy: a request with a different payload gets a 422 instead of the stored response.
+
+### Fixed
+
+- `database` driver: a key whose response is not stored (5xx, exception) is released, an expired lock is taken over, and an insert race returns 409 instead of 500.
+- The `tenant` resolver accepts integer scopes and bound models.
+
+### Added
+
+- `conflict.lock_timeout` option (`API_IDEMPOTENCY_LOCK_TIMEOUT`, 60 s by default, never less than `wait_timeout`).
+
+### Upgrade notes
+
+- `cache` driver: scoped keys change format, so records stored before the upgrade are not found for up to one TTL (24 h by default).
+
 ## [1.2.0](https://github.com/Grazulex/laravel-api-idempotency/releases/tag/v1.2.0) (2026-10-08)
 
 ### Changed

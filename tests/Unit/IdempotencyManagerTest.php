@@ -84,10 +84,10 @@ it('excludes headers from storage', function () {
     $this->manager->store('exclude_headers_key', $response);
 });
 
-it('locks a key', function () {
+it('locks a key for the lock timeout', function () {
     $this->driver->shouldReceive('lock')
         ->once()
-        ->with('lock_key', null, 10)
+        ->with('lock_key', null, 60)
         ->andReturn(true);
 
     $result = $this->manager->lock('lock_key');

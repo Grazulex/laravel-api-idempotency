@@ -16,8 +16,10 @@ use Grazulex\ApiIdempotency\IdempotencyManager;
 use Grazulex\ApiIdempotency\Support\IdempotencyKey;
 use Grazulex\ApiIdempotency\Support\IdempotencyRecord;
 use Grazulex\ApiIdempotency\Support\PayloadFingerprint;
+use Illuminate\Contracts\Routing\UrlRoutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
@@ -79,7 +81,7 @@ class IdempotentMiddleware
         // Check for existing record
         $existingRecord = $this->manager->get($key, $scope);
 
-        if ($existingRecord !== null) {
+        if ($existingRecord !== null && ! $this->isAbandoned($existingRecord)) {
             return $this->handleExistingRecord($existingRecord, $request, $key, $scope, $fingerprint);
         }
 
@@ -158,7 +160,7 @@ class IdempotentMiddleware
     protected function resolveScope(Request $request): ?string
     {
         if ($this->customScope !== null) {
-            return $this->resolveCustomScope($request, $this->customScope);
+            return $this->normalizeScope($this->resolveCustomScope($request, $this->customScope));
         }
 
         if (! $this->manager->getConfig('scope.enabled', true)) {
@@ -168,18 +170,46 @@ class IdempotentMiddleware
         $resolver = $this->manager->getConfig('scope.resolver', 'user');
 
         if (is_callable($resolver)) {
-            return $resolver($request);
+            return $this->normalizeScope($resolver($request));
         }
 
-        return match ($resolver) {
+        return $this->normalizeScope(match ($resolver) {
             'user' => $request->user()?->getAuthIdentifier() ? (string) $request->user()->getAuthIdentifier() : null,
             'tenant' => $request->user()?->team_id ?? $request->user()?->tenant_id ?? null,
             'ip' => $request->ip(),
             default => null,
-        };
+        });
     }
 
-    protected function resolveCustomScope(Request $request, string $scopeType): ?string
+    /**
+     * Turn a resolved scope into a string: integer ids (team_id, tenant_id)
+     * and bound route models (scope=team) are accepted.
+     */
+    protected function normalizeScope(mixed $scope): ?string
+    {
+        if ($scope instanceof UrlRoutable) {
+            $scope = $scope->getRouteKey();
+        }
+
+        if ($scope instanceof \BackedEnum) {
+            $scope = $scope->value;
+        }
+
+        if ($scope === null) {
+            return null;
+        }
+
+        if (is_int($scope) || is_string($scope) || $scope instanceof \Stringable) {
+            return (string) $scope;
+        }
+
+        throw new \UnexpectedValueException(sprintf(
+            'The idempotency scope must resolve to a string, an integer or null, %s given.',
+            get_debug_type($scope),
+        ));
+    }
+
+    protected function resolveCustomScope(Request $request, string $scopeType): mixed
     {
         return match ($scopeType) {
             'user' => $request->user()?->getAuthIdentifier() ? (string) $request->user()->getAuthIdentifier() : null,
@@ -195,6 +225,17 @@ class IdempotentMiddleware
         return (bool) $this->manager->getConfig('fingerprint.enabled', true);
     }
 
+    /**
+     * A processing record whose lock expired (or was released) belongs to
+     * a request that will never complete it, e.g. a worker that died: the
+     * key is free again and the lock can be taken over.
+     */
+    protected function isAbandoned(IdempotencyRecord $record): bool
+    {
+        return $record->isProcessing()
+            && ($record->lockedUntil === null || $record->lockedUntil < Carbon::now());
+    }
+
     protected function handleExistingRecord(
         IdempotencyRecord $record,
         Request $request,
@@ -204,9 +245,24 @@ class IdempotentMiddleware
     ): SymfonyResponse {
         // If still processing, handle conflict
         if ($record->isProcessing()) {
-            return $this->handleConflict($key, $scope, $request);
+            return $this->handleConflict($key, $scope, $request, $fingerprint);
         }
 
+        return $this->replay($record, $request, $key, $scope, $fingerprint);
+    }
+
+    /**
+     * Replay a completed record, after checking the request matches it.
+     *
+     * @throws PayloadMismatchException
+     */
+    protected function replay(
+        IdempotencyRecord $record,
+        Request $request,
+        string $key,
+        ?string $scope,
+        ?string $fingerprint,
+    ): SymfonyResponse {
         // Verify fingerprint if enabled
         if ($fingerprint !== null && $record->fingerprint !== null) {
             if (! PayloadFingerprint::compare($fingerprint, $record->fingerprint)) {
@@ -242,7 +298,7 @@ class IdempotentMiddleware
         return $response;
     }
 
-    protected function handleConflict(string $key, ?string $scope, Request $request): SymfonyResponse
+    protected function handleConflict(string $key, ?string $scope, Request $request, ?string $fingerprint = null): SymfonyResponse
     {
         $strategy = $this->manager->getConfig('conflict.strategy', 'wait');
 
@@ -273,10 +329,8 @@ class IdempotentMiddleware
             }
 
             if ($record->isCompleted()) {
-                // Record completed, return cached response
-                $response = $record->toResponse();
-
-                return $this->addResponseHeaders($response, $key, true, $record->createdAt);
+                // Record completed: replay it if the request matches it
+                return $this->replay($record, $request, $key, $scope, $fingerprint);
             }
         }
 
@@ -292,9 +346,7 @@ class IdempotentMiddleware
 
     protected function acquireLock(string $key, ?string $scope, Request $request): bool
     {
-        $timeout = $this->manager->getConfig('conflict.wait_timeout', 10);
-
-        return $this->manager->lock($key, $scope, $timeout);
+        return $this->manager->lock($key, $scope, $this->manager->getLockTimeout());
     }
 
     protected function shouldStoreResponse(SymfonyResponse $response): bool

@@ -16,6 +16,7 @@ use Grazulex\ApiIdempotency\Drivers\RedisDriver;
 use Grazulex\ApiIdempotency\Http\Client\IdempotentRequest;
 use Grazulex\ApiIdempotency\Http\Middleware\IdempotentMiddleware;
 use Illuminate\Contracts\Foundation\Application;
+use Illuminate\Contracts\Http\Kernel as HttpKernel;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Routing\Router;
 use Illuminate\Support\ServiceProvider;
@@ -74,6 +75,34 @@ class ApiIdempotencyServiceProvider extends ServiceProvider
         /** @var Router $router */
         $router = $this->app->make(Router::class);
         $router->aliasMiddleware('idempotent', IdempotentMiddleware::class);
+
+        $this->registerMiddlewarePriority();
+    }
+
+    /**
+     * Run the idempotent middleware after the session, authentication,
+     * route model binding and authorization middleware of the same route,
+     * whatever order the route lists them in. The scope then sees the
+     * authenticated user, and a stored response is only replayed to a
+     * request that passed authentication and authorization.
+     *
+     * The HTTP kernel copies its priority list to the router when it is
+     * built, so the entry is added again once the kernel is resolved.
+     */
+    protected function registerMiddlewarePriority(): void
+    {
+        $prioritize = function (): void {
+            /** @var Router $router */
+            $router = $this->app->make(Router::class);
+
+            if (! in_array(IdempotentMiddleware::class, $router->middlewarePriority, true)) {
+                $router->middlewarePriority[] = IdempotentMiddleware::class;
+            }
+        };
+
+        $prioritize();
+
+        $this->app->afterResolving(HttpKernel::class, $prioritize);
     }
 
     /**

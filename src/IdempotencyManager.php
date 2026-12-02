@@ -101,9 +101,24 @@ class IdempotencyManager
      */
     public function lock(string $key, ?string $scope = null, ?int $timeout = null): bool
     {
-        $timeout = $timeout ?? ($this->config['conflict']['wait_timeout'] ?? 10);
+        return $this->driver->lock($key, $scope, $timeout ?? $this->getLockTimeout());
+    }
 
-        return $this->driver->lock($key, $scope, $timeout);
+    /**
+     * How long a request holds the lock on its key, in seconds.
+     *
+     * Defaults to 60 seconds, and never less than the conflict wait timeout.
+     */
+    public function getLockTimeout(): int
+    {
+        $waitTimeout = (int) $this->getConfig('conflict.wait_timeout', 10);
+        $lockTimeout = $this->getConfig('conflict.lock_timeout');
+
+        if ($lockTimeout === null || $lockTimeout === '') {
+            return max(60, $waitTimeout);
+        }
+
+        return max(1, (int) $lockTimeout, $waitTimeout);
     }
 
     /**
