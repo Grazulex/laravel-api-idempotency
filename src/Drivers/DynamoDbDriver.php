@@ -9,6 +9,7 @@ use Aws\DynamoDb\Marshaler;
 use DateTimeImmutable;
 use Grazulex\ApiIdempotency\Contracts\StorageDriverInterface;
 use Grazulex\ApiIdempotency\Support\IdempotencyRecord;
+use Grazulex\ApiIdempotency\Support\StorageKey;
 
 class DynamoDbDriver implements StorageDriverInterface
 {
@@ -214,7 +215,7 @@ class DynamoDbDriver implements StorageDriverInterface
 
     protected function buildCompositeKey(string $key, ?string $scope = null): string
     {
-        return $scope !== null ? "{$scope}#{$key}" : $key;
+        return StorageKey::compose($scope, $key, '#');
     }
 
     protected function getClient(): DynamoDbClient

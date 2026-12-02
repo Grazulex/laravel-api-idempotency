@@ -6,6 +6,7 @@ namespace Grazulex\ApiIdempotency\Drivers;
 
 use Grazulex\ApiIdempotency\Contracts\StorageDriverInterface;
 use Grazulex\ApiIdempotency\Support\IdempotencyRecord;
+use Grazulex\ApiIdempotency\Support\StorageKey;
 use Illuminate\Cache\CacheManager;
 use Illuminate\Contracts\Cache\Repository;
 
@@ -108,12 +109,6 @@ class CacheDriver implements StorageDriverInterface
 
     protected function buildKey(string $key, ?string $scope = null): string
     {
-        $parts = [$this->prefix, $key];
-
-        if ($scope !== null) {
-            array_splice($parts, 1, 0, $scope);
-        }
-
-        return implode('', $parts);
+        return $this->prefix.StorageKey::compose($scope, $key);
     }
 }
