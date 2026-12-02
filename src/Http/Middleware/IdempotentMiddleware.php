@@ -19,6 +19,7 @@ use Grazulex\ApiIdempotency\Support\PayloadFingerprint;
 use Illuminate\Contracts\Routing\UrlRoutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
@@ -80,7 +81,7 @@ class IdempotentMiddleware
         // Check for existing record
         $existingRecord = $this->manager->get($key, $scope);
 
-        if ($existingRecord !== null) {
+        if ($existingRecord !== null && ! $this->isAbandoned($existingRecord)) {
             return $this->handleExistingRecord($existingRecord, $request, $key, $scope, $fingerprint);
         }
 
@@ -222,6 +223,17 @@ class IdempotentMiddleware
     protected function shouldFingerprint(): bool
     {
         return (bool) $this->manager->getConfig('fingerprint.enabled', true);
+    }
+
+    /**
+     * A processing record whose lock expired (or was released) belongs to
+     * a request that will never complete it, e.g. a worker that died: the
+     * key is free again and the lock can be taken over.
+     */
+    protected function isAbandoned(IdempotencyRecord $record): bool
+    {
+        return $record->isProcessing()
+            && ($record->lockedUntil === null || $record->lockedUntil < Carbon::now());
     }
 
     protected function handleExistingRecord(

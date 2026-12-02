@@ -9,6 +9,7 @@ use Grazulex\ApiIdempotency\Contracts\StorageDriverInterface;
 use Grazulex\ApiIdempotency\Support\IdempotencyRecord;
 use Illuminate\Database\ConnectionInterface;
 use Illuminate\Database\DatabaseManager;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Carbon;
 
 class DatabaseDriver implements StorageDriverInterface
@@ -97,17 +98,22 @@ class DatabaseDriver implements StorageDriverInterface
             ->exists();
 
         if (! $exists) {
-            return (bool) $this->db->table($this->table)->insert([
-                'key' => $key,
-                'scope' => $scope,
-                'method' => '',
-                'path' => '',
-                'status_code' => 0,
-                'state' => 'processing',
-                'locked_until' => $lockedUntil,
-                'created_at' => Carbon::now(),
-                'expires_at' => Carbon::now()->addSeconds($this->ttl),
-            ]);
+            try {
+                return (bool) $this->db->table($this->table)->insert([
+                    'key' => $key,
+                    'scope' => $scope,
+                    'method' => '',
+                    'path' => '',
+                    'status_code' => 0,
+                    'state' => 'processing',
+                    'locked_until' => $lockedUntil,
+                    'created_at' => Carbon::now(),
+                    'expires_at' => Carbon::now()->addSeconds($this->ttl),
+                ]);
+            } catch (UniqueConstraintViolationException) {
+                // A concurrent request inserted the row first and holds the lock
+                return false;
+            }
         }
 
         // Try to acquire lock on existing record
@@ -128,6 +134,18 @@ class DatabaseDriver implements StorageDriverInterface
 
     public function unlock(string $key, ?string $scope = null): bool
     {
+        // The response was not stored: drop the processing row, so the
+        // client can retry with the same key
+        $deleted = $this->db->table($this->table)
+            ->where('key', $key)
+            ->where('scope', $scope)
+            ->where('state', 'processing')
+            ->delete();
+
+        if ($deleted > 0) {
+            return true;
+        }
+
         $affected = $this->db->table($this->table)
             ->where('key', $key)
             ->where('scope', $scope)
