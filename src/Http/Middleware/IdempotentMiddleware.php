@@ -346,9 +346,7 @@ class IdempotentMiddleware
 
     protected function acquireLock(string $key, ?string $scope, Request $request): bool
     {
-        $timeout = $this->manager->getConfig('conflict.wait_timeout', 10);
-
-        return $this->manager->lock($key, $scope, $timeout);
+        return $this->manager->lock($key, $scope, $this->manager->getLockTimeout());
     }
 
     protected function shouldStoreResponse(SymfonyResponse $response): bool

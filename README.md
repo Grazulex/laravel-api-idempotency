@@ -263,6 +263,7 @@ return [
         'strategy' => 'wait', // or 'reject'
         'wait_timeout' => 10,
         'retry_interval' => 100,
+        'lock_timeout' => 60, // keep it above your longest request
     ],
 
     'fingerprint' => [

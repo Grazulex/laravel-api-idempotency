@@ -95,6 +95,11 @@ return [
         'strategy' => 'wait',
         'wait_timeout' => 10, // seconds
         'retry_interval' => 100, // milliseconds
+
+        // How long a request holds the lock on its key (seconds). Keep it above
+        // your longest request: when it expires before the request ends, a
+        // retry with the same key runs the request a second time.
+        'lock_timeout' => env('API_IDEMPOTENCY_LOCK_TIMEOUT', 60),
     ],
 
     /*
