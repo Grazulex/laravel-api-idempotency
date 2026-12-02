@@ -16,6 +16,7 @@ use Grazulex\ApiIdempotency\IdempotencyManager;
 use Grazulex\ApiIdempotency\Support\IdempotencyKey;
 use Grazulex\ApiIdempotency\Support\IdempotencyRecord;
 use Grazulex\ApiIdempotency\Support\PayloadFingerprint;
+use Illuminate\Contracts\Routing\UrlRoutable;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Log;
@@ -158,7 +159,7 @@ class IdempotentMiddleware
     protected function resolveScope(Request $request): ?string
     {
         if ($this->customScope !== null) {
-            return $this->resolveCustomScope($request, $this->customScope);
+            return $this->normalizeScope($this->resolveCustomScope($request, $this->customScope));
         }
 
         if (! $this->manager->getConfig('scope.enabled', true)) {
@@ -168,18 +169,46 @@ class IdempotentMiddleware
         $resolver = $this->manager->getConfig('scope.resolver', 'user');
 
         if (is_callable($resolver)) {
-            return $resolver($request);
+            return $this->normalizeScope($resolver($request));
         }
 
-        return match ($resolver) {
+        return $this->normalizeScope(match ($resolver) {
             'user' => $request->user()?->getAuthIdentifier() ? (string) $request->user()->getAuthIdentifier() : null,
             'tenant' => $request->user()?->team_id ?? $request->user()?->tenant_id ?? null,
             'ip' => $request->ip(),
             default => null,
-        };
+        });
     }
 
-    protected function resolveCustomScope(Request $request, string $scopeType): ?string
+    /**
+     * Turn a resolved scope into a string: integer ids (team_id, tenant_id)
+     * and bound route models (scope=team) are accepted.
+     */
+    protected function normalizeScope(mixed $scope): ?string
+    {
+        if ($scope instanceof UrlRoutable) {
+            $scope = $scope->getRouteKey();
+        }
+
+        if ($scope instanceof \BackedEnum) {
+            $scope = $scope->value;
+        }
+
+        if ($scope === null) {
+            return null;
+        }
+
+        if (is_int($scope) || is_string($scope) || $scope instanceof \Stringable) {
+            return (string) $scope;
+        }
+
+        throw new \UnexpectedValueException(sprintf(
+            'The idempotency scope must resolve to a string, an integer or null, %s given.',
+            get_debug_type($scope),
+        ));
+    }
+
+    protected function resolveCustomScope(Request $request, string $scopeType): mixed
     {
         return match ($scopeType) {
             'user' => $request->user()?->getAuthIdentifier() ? (string) $request->user()->getAuthIdentifier() : null,
