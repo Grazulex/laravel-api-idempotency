@@ -10,8 +10,8 @@ return RectorConfig::configure()
         __DIR__.'/src',
         __DIR__.'/tests',
     ])
+    ->withPhpSets()
     ->withSets([
-        SetList::PHP_83,
         SetList::DEAD_CODE,
         SetList::CODE_QUALITY,
         SetList::TYPE_DECLARATION,
